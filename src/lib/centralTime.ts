@@ -103,3 +103,24 @@ export function defaultGameLockTime(kickoff: Date): Date {
   }
   return saturdayDeadlineFor(kickoff)
 }
+
+/**
+ * The moment a game's pick locks. Mirrors pick_lock_time() in the database
+ * (migration 264), which row security enforces: an explicit per-game lock wins,
+ * Thursday and Friday games otherwise lock at 6:00 PM Central on game day,
+ * everything else rides the week deadline, and no game locks later than its
+ * own kickoff. Pass the week's deadline when you have it; without one the
+ * Saturday 11:00 AM Central default for that game's week is used.
+ */
+export function gamePickLockTime(
+  game: { kickoff_time: string; custom_lock_time?: string | null },
+  deadline?: Date | null
+): Date {
+  const kickoff = new Date(game.kickoff_time)
+  const rule = game.custom_lock_time
+    ? new Date(game.custom_lock_time)
+    : isThursdayFridayGame(kickoff)
+      ? defaultGameLockTime(kickoff)
+      : (deadline ?? saturdayDeadlineFor(kickoff))
+  return rule.getTime() < kickoff.getTime() ? rule : kickoff
+}

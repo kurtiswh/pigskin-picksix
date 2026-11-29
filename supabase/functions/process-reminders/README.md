@@ -5,8 +5,8 @@ Sends reminder-class email through Resend:
 | `template_type` | What it is | Queued by |
 |---|---|---|
 | `pick_reminder`, `deadline_alert` | "Picks due soon", to paid players who have not submitted | `queue_pick_reminders`, when an admin opens the week |
-| `picks_unsubmitted` | "Your picks are saved but NOT submitted" | `reminder_sweep`, automatically 3 hours and 1 hour before each deadline |
-| `picks_unsubmit_notice` | "Your picks are no longer submitted" | the trigger on `picks`, the moment a submitted sheet is unsubmitted |
+| `picks_unsubmitted` | "Your picks are saved but NOT submitted", plus two variants: a pick that locked unsubmitted and must be replaced, and a warning ahead of a game that locks before the deadline | `reminder_sweep`, automatically 3 hours and 1 hour before each deadline and before each earlier lock |
+| `picks_unsubmit_notice` | "Your picks are no longer submitted" | the trigger on `picks`, the moment an edit leaves any pick unsubmitted |
 
 Pick confirmations do not come through here; `send-email` sends those.
 
@@ -28,7 +28,8 @@ A job is cancelled when:
 
 - the week's deadline has passed,
 - it is more than 3 hours past its scheduled time,
-- the player already has a submitted sheet, or a counting anonymous entry,
+- the player already has all six picks submitted, or a counting anonymous entry
+  (one submitted pick is not a submitted sheet; see migration 265),
 - the player is not marked Paid (`pick_reminder` and `deadline_alert` only),
 
 and nothing is claimed once the month's sends reach the ceiling in

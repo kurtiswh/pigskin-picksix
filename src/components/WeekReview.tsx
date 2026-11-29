@@ -397,6 +397,9 @@ export default function WeekReview({ season, initialWeek, seasonReady = true }: 
       approvable: boolean; blockers: string | null
       // migration 249; optional so the panel renders against 247 until applied
       approvable_short?: boolean; hard_blockers?: string | null
+      // migration 265: picks already entered (above zero = partly submitted),
+      // and picks that were not submitted before an early game locked
+      submitted_picks?: number; locked_unsubmitted?: number
     }>
   >([])
 
@@ -940,7 +943,7 @@ export default function WeekReview({ season, initialWeek, seasonReady = true }: 
           <div className="font-medium text-[#4B3621]">
             {unsubmitted.length === 0
               ? '✅ No entries stuck at "picks made but never submitted"'
-              : `⚠️ ${unsubmitted.length} ${unsubmitted.length === 1 ? 'entry has' : 'entries have'} picks in but nothing submitted`}
+              : `⚠️ ${unsubmitted.length} ${unsubmitted.length === 1 ? 'entry has' : 'entries have'} picks saved that are not submitted`}
           </div>
           {unsubmitted.length > 0 && (
             <div className="text-sm text-charcoal-600 mt-1">
@@ -960,6 +963,12 @@ export default function WeekReview({ season, initialWeek, seasonReady = true }: 
                       <span className="text-charcoal-500 ml-2">{u.email}</span>
                       <span className="text-charcoal-400 ml-2">{u.picks} picks{u.has_lock ? ' + lock' : ''}</span>
                       {u.complete && <span className="ml-2 text-[#b06a1a] font-semibold">complete, unsubmitted</span>}
+                      {/* Some of the sheet is in and some is not. These never
+                          appeared here before migration 265: the list only held
+                          sheets with nothing submitted at all. */}
+                      {(u.submitted_picks ?? 0) > 0 && (
+                        <span className="ml-2 text-[#b06a1a] font-semibold">partly submitted: {u.submitted_picks} already in</span>
+                      )}
                       {!u.is_paid && <span className="ml-2 text-[#d1495b]">unpaid</span>}
                       {u.blockers && (short
                         ? <div className="text-[#b06a1a] mt-0.5">Short sheet: {u.blockers}. Can count as is.</div>
