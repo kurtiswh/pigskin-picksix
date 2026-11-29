@@ -191,6 +191,8 @@ export interface Pick {
   result?: 'win' | 'loss' | 'push'
   points_earned?: number
   admin_note?: string
+  /** Dropped from scoring by the commissioner; not part of the six. */
+  disqualified?: boolean
   created_at: string
   updated_at: string
 }

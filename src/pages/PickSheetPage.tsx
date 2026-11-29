@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import Layout from '@/components/Layout'
 import { logSubmissionFailure } from '@/lib/submissionFailureLog'
+import { gamePickLockTime } from '@/lib/centralTime'
+import { sheetState } from '@/lib/pickSheetState'
 import { NotificationScheduler } from '@/services/notificationScheduler'
 import EntryStatusBanner from '@/components/EntryStatusBanner'
 
@@ -70,17 +72,18 @@ function describePickError(action: string, status: number, body: string): string
 /**
  * Is this game past the point where its pick can still be edited?
  *
- * A game is closed once EITHER its lock time or its kickoff has passed. The
- * kickoff term matters: no game carries a custom_lock_time, so the database's
- * game_is_open_for_picks falls back to the week deadline and considers a
- * Thursday game editable until Saturday morning.
+ * Same clock as everywhere else: gamePickLockTime mirrors the database's
+ * pick_lock_time (migration 264), which is what row security enforces. This
+ * used to be min(kickoff, custom lock) here while the database fell back to the
+ * week deadline, so a Thursday game with no custom lock was closed on screen
+ * and still writable underneath.
  */
-function isGameClosedForEditing(game: { kickoff_time: string; custom_lock_time?: string | null } | undefined): boolean {
+function isGameClosedForEditing(
+  game: { kickoff_time: string; custom_lock_time?: string | null } | undefined,
+  deadline?: Date | null
+): boolean {
   if (!game) return false
-  const kickoff = new Date(game.kickoff_time)
-  const lock = game.custom_lock_time ? new Date(game.custom_lock_time) : kickoff
-  const closesAt = new Date(Math.min(kickoff.getTime(), lock.getTime()))
-  return new Date() > closesAt
+  return new Date() > gamePickLockTime(game, deadline)
 }
 
 export default function PickSheetPage() {
@@ -120,7 +123,7 @@ export default function PickSheetPage() {
 
   // Check if user has unsaved changes
   const hasUnsavedChanges = useCallback(() => {
-    return picks.length > 0 && !picks.some(p => p.submitted)
+    return picks.some(p => !p.submitted && !p.disqualified)
   }, [picks])
 
   // Intercept navigation attempts
@@ -310,6 +313,19 @@ export default function PickSheetPage() {
     }
   }
 
+  const weekDeadline = weekSettings ? new Date(weekSettings.deadline) : null
+  const currentSheet = () => sheetState(picks, games, weekDeadline)
+
+  /**
+   * Does this edit need the "you will have to submit again" confirmation?
+   *
+   * Only when it will actually unsubmit something: a submitted pick on a game
+   * that is still open. This used to be "is any pick submitted", which is also
+   * true of a sheet whose only submitted pick is frozen on a locked game, so
+   * every edit to such a sheet re-asked a question with nothing left to lose.
+   */
+  const editWillUnsubmit = () => currentSheet().openSubmitted.length > 0
+
   const handlePickTeam = async (gameId: string, team: string) => {
     if (!user || isUpdatingPick) {
       console.log('🚫 Blocking pick update - user:', !!user, 'isUpdating:', isUpdatingPick)
@@ -317,8 +333,7 @@ export default function PickSheetPage() {
     }
     
     // Check if picks have been submitted and require confirmation
-    const arePicksSubmitted = picks.some(p => p.submitted)
-    if (arePicksSubmitted) {
+    if (editWillUnsubmit()) {
       setPendingEdit({ gameId, team })
       setShowEditDialog(true)
       return
@@ -443,6 +458,7 @@ export default function PickSheetPage() {
 
   const handleConfirmEdit = async () => {
     if (pendingEdit) {
+      const frozenCount = currentSheet().lockedIn.length
       if (pendingEdit.team === '') {
         // Empty team means removal
         await performPickRemoval(pendingEdit.gameId)
@@ -478,7 +494,13 @@ export default function PickSheetPage() {
       // Show success message reminding to resubmit
       const changeType = pendingEdit.team === '' ? 'removed' : 
                         pendingEdit.team === 'TOGGLE_LOCK' ? 'lock changed' : 'updated'
-      alert(`✅ Pick ${changeType}! \n\n⚠️ IMPORTANT: Your picks are now marked as NOT SUBMITTED.\n\nYou must click "Submit Picks" again for them to count!`)
+      // Picks on games that have already locked are untouched by the PATCH
+      // above (row security will not let a locked pick change), so say so:
+      // "your picks are not submitted" is not the whole truth for this sheet.
+      const frozenNote = frozenCount > 0
+        ? `\n\n${frozenCount} pick${frozenCount === 1 ? '' : 's'} on ${frozenCount === 1 ? 'a game that has' : 'games that have'} already locked ${frozenCount === 1 ? 'stays' : 'stay'} in and can't be changed.`
+        : ''
+      alert(`✅ Pick ${changeType}! \n\n⚠️ IMPORTANT: Your ${frozenCount > 0 ? 'other ' : ''}picks are now marked as NOT SUBMITTED.${frozenNote}\n\nYou must click "Submit Picks" again for them to count!`)
     }
     setShowEditDialog(false)
     setPendingEdit(null)
@@ -491,8 +513,7 @@ export default function PickSheetPage() {
     }
     
     // Check if picks have been submitted and require confirmation
-    const arePicksSubmitted = picks.some(p => p.submitted)
-    if (arePicksSubmitted) {
+    if (editWillUnsubmit()) {
       setPendingEdit({ gameId, team: 'TOGGLE_LOCK' }) // Special value to indicate lock toggle
       setShowEditDialog(true)
       return
@@ -531,7 +552,7 @@ export default function PickSheetPage() {
       // production on 2026-09-05.
       if (currentLockPick && currentLockPick.id !== pickToLock.id) {
         const currentLockGame = games.find(g => g.id === currentLockPick.game_id)
-        if (isGameClosedForEditing(currentLockGame)) {
+        if (isGameClosedForEditing(currentLockGame, weekDeadline)) {
           const label = currentLockGame
             ? `${currentLockGame.away_team} @ ${currentLockGame.home_team}`
             : 'that game'
@@ -601,9 +622,18 @@ export default function PickSheetPage() {
   const handleRemovePick = async (gameId: string) => {
     if (!user) return
     
+    // A pick that was not submitted when its game locked can never be entered.
+    // Removing it changes nothing about the rest of the sheet, so it needs no
+    // confirmation and must not unsubmit the picks that are in.
+    const sheet = currentSheet()
+    const target = picks.find(p => p.game_id === gameId)
+    if (target && sheet.stale.some(p => p.id === target.id)) {
+      await performPickRemoval(gameId)
+      return
+    }
+
     // Check if picks have been submitted and require confirmation
-    const arePicksSubmitted = picks.some(p => p.submitted)
-    if (arePicksSubmitted) {
+    if (editWillUnsubmit()) {
       setPendingEdit({ gameId, team: '' }) // Empty team indicates removal
       setShowEditDialog(true)
       return
@@ -652,219 +682,80 @@ export default function PickSheetPage() {
   }
 
   const handleSubmitPicks = async () => {
-    if (!user || picks.length !== 6 || !picks.some(p => p.is_lock)) return
+    const livePicks = picks.filter(p => !p.disqualified)
+    if (!user || livePicks.length !== 6 || !livePicks.some(p => p.is_lock)) return
     
     try {
       setSubmitting(true)
 
-      // Ask the server, at the moment Submit is clicked, whether this sheet is
-      // still legal: the deadline has not passed, there are 6 picks and 1 Lock,
-      // and nothing in it was changed by this player after its own game locked.
-      // A pick on a locked game is fine to carry -- editing other games and
-      // re-submitting is the normal flow -- it just must not have been altered
-      // after that game closed. Client gating alone cannot cover a stale tab or
-      // a clock that moved while the page sat open.
-      const { data: verdict, error: verdictError } = await supabase
-        .rpc('validate_pick_submission', { p_week: currentWeek, p_season: currentSeason })
-
-      if (verdictError) {
-        console.warn('⚠️ Could not validate submission, proceeding:', verdictError.message)
-      } else if (verdict && verdict.ok === false) {
-        const messages: string[] = Array.isArray(verdict.errors) ? verdict.errors : []
-        const msg = messages.length
-          ? messages.join(' ')
-          : 'This sheet can no longer be submitted.'
-        console.warn('🚫 Submission rejected by validation:', verdict)
-        setError(msg)
-        logSubmissionFailure('submit', currentWeek, currentSeason, new Error(`validation: ${verdict.reason}`), user?.id)
-        setSubmitting(false)
-        return
-      }
-
-      console.log('🚨 PICK SUBMISSION DEBUG START 🚨')
-      console.log('=' .repeat(50))
-      
-      // Enhanced error logging for debugging
-      console.log('📤 Starting pick submission process...')
-      console.log('👤 User profile validation:')
-      console.log('  - User ID:', user.id)
-      console.log('  - Email:', user.email)
-      console.log('  - Display Name:', user.display_name)
-      console.log('  - User Object Keys:', Object.keys(user))
-      console.log('  - Full User Object:', JSON.stringify(user, null, 2))
-      
-      console.log('🏈 Pick submission validation:')
-      console.log('  - Picks count:', picks.length)
-      console.log('  - Has lock pick:', picks.some(p => p.is_lock))
-      console.log('  - Week/Season:', currentWeek, '/', currentSeason)
-      console.log('  - All picks:', picks.map(p => ({ 
-        id: p.id, 
-        game_id: p.game_id, 
-        selected_team: p.selected_team, 
-        is_lock: p.is_lock,
-        submitted: p.submitted
-      })))
-      
-      // Basic user profile validation
-      console.log('🔍 Validating user profile for pick submission...')
-      
-      // The previous 400 error was due to database trigger functions, not missing user data
-      // Users DO have display names - the issue was fixed in Migration 054
       if (!user.email || user.email.trim() === '') {
-        console.error('❌ VALIDATION ERROR: User has no email address')
         const errorMsg = 'Cannot submit picks: Your profile is missing an email address. Please contact support.'
         setError(errorMsg)
         throw new Error(errorMsg)
       }
-      
+
       if (!user.display_name || user.display_name.trim() === '') {
-        console.error('❌ VALIDATION ERROR: User has no display name')
         const errorMsg = 'Cannot submit picks: Your profile is missing a display name. Please contact support.'
         setError(errorMsg)
         throw new Error(errorMsg)
       }
-      
-      console.log('✅ Profile validation passed:', {
-        display_name: user.display_name,
-        email: user.email
-      })
-      
+
+      // The server decides and submits in one step (submit_pick_sheet,
+      // migration 264).
+      //
+      // This used to be a validation call followed by a PATCH over the sheet
+      // from here. Row security filters locked games out of a PATCH without
+      // saying so, which is how a sheet went in five-sixths submitted: the
+      // "only N of your picks" error below that PATCH fired after the other
+      // five were already written. The function checks every rule first --
+      // deadline, six picks, one Lock, nothing altered after its game locked,
+      // and no unsubmitted pick sitting on a locked game -- and then writes all
+      // of the open picks or none of them.
       const supabaseUrl = ENV.SUPABASE_URL || 'https://zgdaqbnpgrabbnljmiqy.supabase.co'
       const apiKey = ENV.SUPABASE_ANON_KEY
-      
-      console.log('🔐 Authentication setup:')
-      console.log('  - Supabase URL:', supabaseUrl)
-      console.log('  - Has API Key:', !!apiKey)
-      console.log('  - API Key length:', apiKey?.length || 0)
-      
-      // Get auth token with timeout
-      let authToken = apiKey
-      let sessionInfo = { hasSession: false, hasAccessToken: false, tokenLength: 0 }
-      
-      try {
-        const sessionPromise = supabase.auth.getSession()
-        const timeoutPromise = new Promise((_, reject) => 
-          setTimeout(() => reject(new Error('Session timeout')), 3000)
-        )
-        
-        const { data: { session } } = await Promise.race([sessionPromise, timeoutPromise]) as any
-        if (session?.access_token) {
-          authToken = session.access_token
-          sessionInfo = {
-            hasSession: true,
-            hasAccessToken: true,
-            tokenLength: session.access_token.length
-          }
-        }
-      } catch (sessionError) {
-        console.warn('⚠️ Submit session lookup failed:', sessionError)
-      }
 
-      // The picks UPDATE policy is `auth.uid() = user_id AND
-      // game_is_open_for_picks(game_id)`, so a request bearing the anon key
-      // matches zero rows. PostgREST reports that as 200 [], not an error, so
-      // falling back to the anon key produced a silent no-op that still told
-      // the player (and emailed them) that their picks were in. Fail loudly.
+      // Throws if there is no session. A request bearing only the anon key is
+      // not a signed-in player and must never reach the "submitted" path.
+      const authToken = await getPickAuthToken()
       if (!authToken || authToken === apiKey) {
         const msg = 'Cannot submit picks: your session has expired. Please sign out, sign back in, and try again.'
         setError(msg)
         throw new Error(msg)
       }
-      
-      console.log('🔐 Authentication result:', sessionInfo)
-      console.log('  - Using JWT token:', authToken !== apiKey)
-      console.log('  - Token type:', authToken !== apiKey ? 'JWT' : 'API_KEY')
-      console.log('  - Token length:', authToken?.length || 0)
-      
-      console.log('🌐 Making API request...')
-      console.log('  - Method: PATCH')
-      console.log('  - URL:', `${supabaseUrl}/rest/v1/picks?user_id=eq.${user.id}&week=eq.${currentWeek}&season=eq.${currentSeason}`)
-      console.log('  - Headers:', {
-        'apikey': '***',
-        'Authorization': `Bearer ${authToken?.substring(0, 20)}...`,
-        'Content-Type': 'application/json'
-      })
-      console.log('  - Body:', JSON.stringify({ 
-        submitted: true,
-        submitted_at: new Date().toISOString()
-      }))
-      
-      // Mark all picks as submitted via direct API.
-      //
-      // This used to send the anon key with the note "bypass trigger issue".
-      // The trigger it worked around (the leaderboard recalc on picks) was
-      // dropped in migrations 134-137, in the SAME commit that added the
-      // workaround — so it was redundant on arrival. Migration 161 then scoped
-      // the UPDATE policy to auth.uid(), which turned it into a silent no-op.
-      // return=representation lets us verify what actually changed.
-      const response = await fetch(`${supabaseUrl}/rest/v1/picks?user_id=eq.${user.id}&week=eq.${currentWeek}&season=eq.${currentSeason}`, {
-        method: 'PATCH',
+
+      const response = await fetch(`${supabaseUrl}/rest/v1/rpc/submit_pick_sheet`, {
+        method: 'POST',
         headers: {
           'apikey': apiKey || '',
           'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=representation'
+          'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ 
-          submitted: true,
-          submitted_at: new Date().toISOString()
-        })
+        body: JSON.stringify({ p_week: currentWeek, p_season: currentSeason })
       })
-
-      console.log('📊 API Response Details:')
-      console.log('  - Status:', response.status)
-      console.log('  - Status Text:', response.statusText)
-      console.log('  - OK:', response.ok)
-      console.log('  - Headers:', Object.fromEntries(response.headers.entries()))
 
       if (!response.ok) {
         const errorText = await response.text()
-        console.error('❌ API ERROR DETAILS:')
-        console.error('  - Status Code:', response.status)
-        console.error('  - Status Text:', response.statusText)
-        console.error('  - Error Body:', errorText)
-        console.error('  - Response Headers:', Object.fromEntries(response.headers.entries()))
-        
-        // Try to parse error details
-        let errorDetails = errorText
-        try {
-          const parsedError = JSON.parse(errorText)
-          console.error('  - Parsed Error Object:', JSON.stringify(parsedError, null, 2))
-          errorDetails = parsedError.message || parsedError.details || errorText
-        } catch (parseError) {
-          console.error('  - Could not parse error as JSON')
-        }
-        
-        const detailedError = `Pick submission failed (${response.status}): ${errorDetails}`
-        console.error('❌ THROWING ERROR:', detailedError)
-        throw new Error(detailedError)
+        console.error('❌ submit_pick_sheet failed:', response.status, errorText)
+        throw new Error(describePickError('Could not submit your picks', response.status, errorText))
       }
-      
-      // A 2xx only means the request was well-formed. RLS filters rows silently,
-      // so an empty result means nothing was submitted — and a short result means
-      // some games had already locked. Neither should reach the "success" path,
-      // which sends a confirmation email.
-      const updatedRows = await response.json().catch(() => [])
-      const updatedCount = Array.isArray(updatedRows) ? updatedRows.length : 0
 
-      if (updatedCount === 0) {
-        const msg = 'Submission failed: none of your picks could be marked as submitted. '
-          + 'This usually means the games have locked or your session expired. Nothing was saved — please reload and try again.'
-        console.error('❌ Submit matched 0 rows (RLS filtered every row)')
+      const verdict = await response.json().catch(() => null)
+
+      if (!verdict || verdict.ok !== true) {
+        const messages: string[] = Array.isArray(verdict?.errors) ? verdict.errors : []
+        const msg = messages.length
+          ? messages.join(' ')
+          : 'This sheet can no longer be submitted.'
+        console.warn('🚫 Submission rejected:', verdict)
+        logSubmissionFailure('submit', currentWeek, currentSeason, new Error(`validation: ${verdict?.reason ?? 'unknown'}`), user?.id)
+        // The sheet on screen can be behind the server (a game locked while the
+        // tab sat open). Reload first so the pick that has to be swapped is
+        // marked, then show why -- fetchPickSheetData clears the error itself.
+        await fetchPickSheetData()
         setError(msg)
-        throw new Error(msg)
+        return
       }
 
-      if (updatedCount < picks.length) {
-        const msg = `Only ${updatedCount} of your ${picks.length} picks could be submitted — `
-          + 'the rest are for games that have already locked. Please review your pick sheet.'
-        console.error(`❌ Submit was partial: ${updatedCount}/${picks.length} rows updated`)
-        setError(msg)
-        throw new Error(msg)
-      }
-
-      console.log(`✅ Picks submitted successfully via direct API (${updatedCount} rows)`)
-      
       // Send pick confirmation email
       try {
         console.log('🔧 DEBUG: About to send authenticated pick confirmation email')
@@ -879,7 +770,7 @@ export default function PickSheetPage() {
         console.log('🔧 DEBUG: Picks count:', picks.length)
         
         // Format picks for email
-        const formattedPicks = picks.map(pick => {
+        const formattedPicks = livePicks.map(pick => {
           const game = games.find(g => g.id === pick.game_id)
           return {
             game: `${game?.away_team} @ ${game?.home_team}`,
@@ -945,10 +836,19 @@ export default function PickSheetPage() {
 
   const isPicksOpen = weekSettings?.picks_open && new Date() < new Date(weekSettings.deadline)
   const deadline = weekSettings ? new Date(weekSettings.deadline) : null
-  const arePicksSubmitted = picks.some(p => p.submitted)
-  const submittedAt = picks.find(p => p.submitted)?.submitted_at
+  // Status comes from every pick (src/lib/pickSheetState.ts). "Submitted" means
+  // the whole sheet; a sheet with some picks in and some not is its own state.
+  const sheet = sheetState(picks, games, deadline)
+  const arePicksSubmitted = sheet.status === 'submitted'
+  const isPartlySubmitted = sheet.status === 'partly_submitted'
+  const submittedAt = sheet.submitted.find(p => p.submitted_at)?.submitted_at
   const isDeadlinePassed = deadline && new Date() > deadline
-  const hasUnsubmittedPicks = Boolean(picks.length > 0 && !arePicksSubmitted && isDeadlinePassed)
+  const hasUnsubmittedPicks = Boolean(sheet.status === 'not_submitted' && isDeadlinePassed)
+  const staleIds = new Set(sheet.stale.map(p => p.id))
+  const gameLabel = (pick: Pick) => {
+    const game = games.find(g => g.id === pick.game_id)
+    return game ? `${pick.selected_team} (${game.away_team} @ ${game.home_team})` : pick.selected_team
+  }
 
   return (
     <Layout>
@@ -1052,6 +952,43 @@ export default function PickSheetPage() {
                   </div>
                 )}
                 
+                {/* Some picks in, some not. This state used to read "Picks
+                    Submitted Successfully!" because one pick was. */}
+                {isPartlySubmitted && (
+                  <div className={isDeadlinePassed
+                    ? 'bg-red-50 border-2 border-red-300 text-red-800 px-4 py-3 rounded-lg mb-4'
+                    : 'bg-amber-50 border-2 border-amber-300 text-amber-900 px-4 py-3 rounded-lg mb-4'}>
+                    <div className="font-bold">
+                      ⚠️ {sheet.unsubmitted.length} of your {sheet.live.length} picks {sheet.unsubmitted.length === 1 ? 'is' : 'are'} NOT submitted
+                    </div>
+                    <div className="text-sm">
+                      {sheet.submitted.length} {sheet.submitted.length === 1 ? 'pick is' : 'picks are'} entered
+                      {sheet.lockedIn.length > 0 && !isDeadlinePassed ? ` (${sheet.lockedIn.length} on games that have already locked, which can't be changed)` : ''}.{' '}
+                      {isDeadlinePassed
+                        ? 'The rest were not submitted before the deadline and will not count.'
+                        : <>The rest won't count until you press <strong>Submit</strong> again.</>}
+                    </div>
+                  </div>
+                )}
+
+                {/* A pick that was not submitted when its game locked. */}
+                {sheet.stale.length > 0 && !isDeadlinePassed && (
+                  <div className="bg-red-50 border-2 border-red-300 text-red-800 px-4 py-3 rounded-lg mb-4">
+                    <div className="font-bold">
+                      ⚠️ {sheet.stale.length === 1 ? 'One of your picks' : `${sheet.stale.length} of your picks`} locked before you submitted
+                    </div>
+                    <div className="text-sm space-y-1">
+                      <ul className="list-disc list-inside">
+                        {sheet.stale.map(p => <li key={p.id}>{gameLabel(p)}</li>)}
+                      </ul>
+                      <p>
+                        A pick has to be submitted before its game locks, so {sheet.stale.length === 1 ? 'this one' : 'these'} can't be entered.
+                        Remove {sheet.stale.length === 1 ? 'it' : 'them'}, choose {sheet.stale.length === 1 ? 'a game that hasn\'t' : 'games that haven\'t'} locked yet, then submit.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {!isPicksOpen && (
                   <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
                     <div className="font-medium">Picks are currently closed</div>
@@ -1075,13 +1012,14 @@ export default function PickSheetPage() {
                   <div key={game.id}>
                     <GameCard
                       game={game}
-                      userPick={picks.find(p => p.game_id === game.id)}
+                      userPick={sheet.live.find(p => p.game_id === game.id)}
                       onPickTeam={handlePickTeam}
                       onToggleLock={handleToggleLock}
                       onRemovePick={handleRemovePick}
                       disabled={!isPicksOpen}
-                      isMaxPicks={picks.length >= 6 && !picks.find(p => p.game_id === game.id)}
+                      isMaxPicks={sheet.live.length >= 6 && !sheet.live.find(p => p.game_id === game.id)}
                       isUnsubmitted={hasUnsubmittedPicks}
+                      isStale={sheet.live.some(p => p.game_id === game.id && staleIds.has(p.id))}
                     />
                   </div>
                 ))}
@@ -1130,6 +1068,12 @@ export default function PickSheetPage() {
                         <li>Mark your picks as "NOT SUBMITTED"</li>
                         <li>Require you to click "Submit Picks" again</li>
                         <li>Your picks won't count until you resubmit</li>
+                        {sheet.lockedIn.length > 0 && (
+                          <li>
+                            {sheet.lockedIn.length === 1 ? 'Your pick on the game that has' : `Your ${sheet.lockedIn.length} picks on games that have`} already
+                            locked {sheet.lockedIn.length === 1 ? 'stays' : 'stay'} in
+                          </li>
+                        )}
                       </ul>
                     </div>
                   </div>

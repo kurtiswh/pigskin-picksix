@@ -253,9 +253,12 @@ export function renderJobPayload(
         userDisplayName: String(raw.userDisplayName || 'there'),
         week: Number(raw.week), season: Number(raw.season), baseUrl: SITE_URL,
         deadlineStr: formatDeadline(raw.deadline as string) ?? '',
-        tier: (String(raw.tier || 'partial') as 'complete' | 'no_lock' | 'partial'),
+        tier: (String(raw.tier || 'partial') as 'complete' | 'no_lock' | 'partial' | 'replace' | 'early_lock'),
         pickCount: Number(raw.pickCount ?? 0),
         picks: Array.isArray(raw.picks) ? (raw.picks as any[]) : [],
+        // early_lock only: which lock this warning is about
+        earlyLockAt: typeof raw.earlyLockAt === 'string' ? raw.earlyLockAt : undefined,
+        earlyLockStr: formatDeadline((raw.earlyLockAt as string) ?? null) ?? undefined,
       }
       return {
         subject: getPicksUnsubmittedSubject(data),

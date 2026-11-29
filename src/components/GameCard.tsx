@@ -14,6 +14,12 @@ interface GameCardProps {
   isMaxPicks?: boolean
   showPickStats?: boolean
   isUnsubmitted?: boolean
+  /**
+   * This pick was not submitted when the game locked. It can never be entered,
+   * so it is the one pick on a locked game the player may still remove, to make
+   * room for a game that has not locked.
+   */
+  isStale?: boolean
 }
 
 export default function GameCard({ 
@@ -25,7 +31,8 @@ export default function GameCard({
   disabled = false,
   isMaxPicks = false,
   showPickStats = false,
-  isUnsubmitted = false
+  isUnsubmitted = false,
+  isStale = false
 }: GameCardProps) {
   const isPicked = !!userPick
   const selectedTeam = userPick?.selected_team
@@ -155,8 +162,19 @@ export default function GameCard({
       isLock && 'ring-2 ring-gold-500',
       isGameLocked && 'opacity-70'
     )}>
-      {isUnsubmitted && isGameLocked && userPick && (
+      {isUnsubmitted && isGameLocked && userPick && !isStale && (
         <div className="bg-[#d1495b] text-white text-[11px] font-bold text-center py-1">⚠️ NOT SUBMITTED — WON'T COUNT</div>
+      )}
+      {isStale && userPick && (
+        <div className="bg-[#d1495b] text-white text-[11px] font-bold px-3 py-1.5 flex items-center justify-between gap-2">
+          <span>⚠️ LOCKED BEFORE YOU SUBMITTED — CAN'T BE ENTERED</span>
+          {onRemovePick && !disabled && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onRemovePick(game.id) }}
+              className="shrink-0 bg-white text-[#d1495b] rounded px-2 py-0.5 text-[11px] font-bold hover:bg-[#fbe9ec]"
+            >Remove</button>
+          )}
+        </div>
       )}
 
       {/* Header strip: kickoff / venue + lock timing */}
