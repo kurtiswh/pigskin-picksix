@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import Layout from '@/components/Layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { getPayoutStructure, POINT_PLACES } from '@/types/winners'
+import { useLastWeek } from '@/hooks/useLastWeek'
 import {
   ADMIN_EMAIL,
   ENTRY_DEADLINE_LABEL,
@@ -11,7 +12,6 @@ import {
   LEAGUESAFE_ACCOUNT_URL,
   LEAGUESAFE_JOIN_URL,
   LEAGUESAFE_PAY_URL,
-  REGULAR_SEASON_WEEKS,
   RULES_PDF_PATH,
   RULES_SEASON,
 } from '@/lib/league'
@@ -38,7 +38,10 @@ const Bullet = ({ children }: { children: React.ReactNode }) => (
 
 export default function RulesPage() {
   const p = getPayoutStructure(RULES_SEASON)
-  const weeklyPool = p.weekly_winner * p.weeks
+  // How many weeks the season plays is set in Admin > Season & Winners. It starts
+  // on the published value, so the page does not change unless an admin changed it.
+  const weeks = useLastWeek(RULES_SEASON)
+  const weeklyPool = p.weekly_winner * weeks
   const payoutRows: [string, string][] = [
     ...POINT_PLACES
       .filter(place => p[place.key] != null)
@@ -111,7 +114,7 @@ export default function RulesPage() {
               </Bullet>
               <Bullet>
                 Picks are made every week of the regular season, from the weekend of{' '}
-                <b>September 5th through November 28th</b> — <b>{REGULAR_SEASON_WEEKS} weeks</b>.
+                <b>September 5th through November 28th</b> — <b>{weeks} weeks</b>.
               </Bullet>
             </ul>
           </CardContent>
@@ -267,7 +270,7 @@ export default function RulesPage() {
                   <Bullet>
                     Each week you go head-to-head against one other competitor and the higher weekly
                     score advances: 128 players in Week 7, 64 in Week 8, 32 in Week 9, 16 in Week 10,
-                    and on down to the champion in Week {REGULAR_SEASON_WEEKS}.
+                    and on down to the champion in Week {weeks}.
                   </Bullet>
                   <Bullet>
                     Tiebreakers: (1) most total points on the season, (2) most points the previous
@@ -284,7 +287,7 @@ export default function RulesPage() {
                 <ul className="space-y-2">
                   <Bullet>
                     One last chance to hit paydirt: most points over the <b>final four weeks</b> of
-                    the season (Weeks {REGULAR_SEASON_WEEKS - 3}–{REGULAR_SEASON_WEEKS}) wins.
+                    the season (Weeks {weeks - 3}–{weeks}) wins.
                   </Bullet>
                   <Bullet>
                     Tiebreakers: (1) best record over those four weeks, (2) best four-week Lock
@@ -324,7 +327,7 @@ export default function RulesPage() {
           <CardContent className="-mt-6">
             <p className="text-sm text-charcoal-600 mb-4">
               Percentages are of the total pot after the weekly-winner payouts are set aside
-              (${p.weekly_winner}/week × {p.weeks} weeks = ${weeklyPool.toLocaleString()}). All
+              (${p.weekly_winner}/week × {weeks} weeks = ${weeklyPool.toLocaleString()}). All
               winnings are paid out after the last week of play.
             </p>
             <div className="overflow-x-auto">

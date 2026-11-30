@@ -37,6 +37,7 @@ const FILES = [
   'weeklyResults.ts',
   'picksUnsubmitted.ts',
   'picksUnsubmitNotice.ts',
+  'seasonRecap.ts',
 ]
 
 const HEADER = `// GENERATED FILE — DO NOT EDIT.

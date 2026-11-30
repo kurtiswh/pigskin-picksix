@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { Resend } from 'https://esm.sh/resend@2.0.0'
-import { renderJobPayload, payloadNeedsPost, type RenderContext } from '../_shared/renderJob.ts'
+import { renderJobPayload, payloadNeedsPost, payloadNeedsSeasonRecap, type RenderContext } from '../_shared/renderJob.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -235,6 +235,37 @@ serve(async (req) => {
             return json({ error: 'Recap post not found', details: postError?.message }, 422)
           }
           context.post = post
+        }
+
+        // The season recap reads its snapshot when it sends: the league results
+        // (the same for everyone), where the season stands, and this player's row.
+        if (payloadNeedsSeasonRecap(job.template_type)) {
+          const p = job.payload as { season?: number; userId?: string | null }
+          const [recapRes, settingsRes, playerRes] = await Promise.all([
+            supabase.from('season_recaps').select('league, note').eq('season', p.season).maybeSingle(),
+            supabase.from('season_settings')
+              .select('finalized_at, appeals_close_on, paid_out_at').eq('season', p.season).maybeSingle(),
+            p.userId
+              ? supabase.from('season_recap_players').select('summary')
+                  .eq('season', p.season).eq('user_id', p.userId).maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
+          ])
+          const league = recapRes.data?.league
+          if (recapRes.error || !league?.results) {
+            return json({ error: 'Season recap not built', details: recapRes.error?.message }, 422)
+          }
+          const s = settingsRes.data
+          context.seasonRecap = {
+            league,
+            note: recapRes.data?.note ?? null,
+            status: {
+              state: s?.paid_out_at ? 'paid_out' : s?.finalized_at ? 'final_pending_payout' : 'in_progress',
+              finalized_at: s?.finalized_at ?? null,
+              appeals_close_on: s?.finalized_at ? s?.appeals_close_on ?? null : null,
+              paid_out_at: s?.paid_out_at ?? null,
+            },
+            me: (playerRes.data as { summary?: unknown } | null)?.summary as never ?? null,
+          }
         }
 
         const rendered = renderJobPayload(job.template_type, job.payload, context)

@@ -675,6 +675,10 @@ export default function HomePage() {
                     <Link to="/leaderboard" className="block">
                       <Button variant="outline" className="w-full">Review the {currentSeason} Season</Button>
                     </Link>
+                    {/* The page says so itself if the recap is not posted yet. */}
+                    <Link to={`/season-recap/${lastPlayedSeason}`} className="block">
+                      <Button variant="outline" className="w-full">Your {lastPlayedSeason} Season Recap</Button>
+                    </Link>
                   </div>
                 </div>
               </CardContent>

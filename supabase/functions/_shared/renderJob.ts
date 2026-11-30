@@ -27,6 +27,12 @@ import {
   getPickReminderSubject, getPickReminderHtml, getPickReminderText,
 } from './templates/pickReminder.ts'
 import {
+  buildSeasonRecapEmail,
+  type PlayerRecap,
+  type SeasonLeague,
+  type SeasonStatus,
+} from './templates/seasonRecap.ts'
+import {
   getPicksUnsubmittedSubject,
   getPicksUnsubmittedHtml,
   getPicksUnsubmittedText,
@@ -66,11 +72,35 @@ export interface RenderContext {
     excerpt?: string | null
     email_rundown?: string | null
   }
+  /**
+   * The season recap snapshot (migration 266). The league results are the same
+   * for every recipient and the player's summary is one stored row, so the job
+   * names the season and the player and index.ts reads both when it sends. A
+   * recap rebuilt between queueing and sending goes out with the newer numbers.
+   */
+  seasonRecap?: {
+    league: SeasonLeague
+    note: string | null
+    status: SeasonStatus
+    me: PlayerRecap | null
+  }
 }
 
 /** Which table row, if any, a template type needs fetched before rendering. */
 export function payloadNeedsPost(templateType: string): boolean {
   return templateType === 'weekly_recap'
+}
+
+export function payloadNeedsSeasonRecap(templateType: string): boolean {
+  return templateType === 'season_recap'
+}
+
+/** Payload written by queue_season_recap_emails / queue_season_recap_test (migration 267). */
+interface SeasonRecapPayload {
+  season: number
+  userId?: string | null
+  displayName?: string
+  isTest?: boolean
 }
 
 /** Payload written by queue_pick_confirmation / queue_anonymous_pick_confirmation. */
@@ -178,6 +208,25 @@ export function renderJobPayload(
   }
 
   switch (templateType) {
+    case 'season_recap': {
+      const raw = payload as SeasonRecapPayload
+      const recap = context.seasonRecap
+      if (!recap) throw new Error('season_recap needs its season_recaps row')
+      return buildSeasonRecapEmail(
+        {
+          season: raw.season,
+          displayName: String(raw.displayName || recap.me?.display_name || 'there'),
+          me: recap.me,
+          league: recap.league,
+          status: recap.status,
+          note: recap.note,
+          isTest: raw.isTest === true,
+        },
+        DEFAULT_SITE_URL,
+        raw.userId || undefined
+      )
+    }
+
     case 'weekly_recap': {
       const raw = payload as WeeklyRecapPayload
       const post = context.post

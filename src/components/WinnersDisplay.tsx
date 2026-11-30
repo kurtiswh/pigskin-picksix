@@ -4,6 +4,8 @@ import { Badge } from '@/components/ui/badge'
 import { Trophy, DollarSign, Calendar, Award } from 'lucide-react'
 import { WinnersService } from '@/services/winnersService'
 import { SeasonWinners, POINT_PLACES, getPayoutStructure } from '@/types/winners'
+import { SeasonStatusBadge } from '@/components/SeasonRecapView'
+import { getSeasonSettings, statusOf, type SeasonSettings } from '@/services/seasonService'
 
 interface WinnersDisplayProps {
   season: number
@@ -31,9 +33,16 @@ export default function WinnersDisplay({ season, hidePayouts = false }: WinnersD
   const [userMap, setUserMap] = useState<Map<string, string>>(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // Seasons closed out on the site carry a state (final pending payout, paid
+  // out). Seasons loaded from the archive have no row and keep the old badge.
+  const [settings, setSettings] = useState<SeasonSettings | null>(null)
 
   useEffect(() => {
     loadWinners()
+    let stale = false
+    setSettings(null)
+    getSeasonSettings(season).then(s => { if (!stale) setSettings(s) }).catch(() => {})
+    return () => { stale = true }
   }, [season])
 
   const loadWinners = async () => {
@@ -247,13 +256,23 @@ export default function WinnersDisplay({ season, hidePayouts = false }: WinnersD
                 </p>
               </div>
             </div>
-            {winners?.is_finalized && (
-              <Badge className="bg-green-100 text-green-800 border-green-300">
-                ✓ Finalized
-              </Badge>
-            )}
+            {settings
+              ? <SeasonStatusBadge status={statusOf(settings)} season={season} />
+              : winners?.is_finalized && (
+                <Badge className="bg-green-100 text-green-800 border-green-300">
+                  ✓ Finalized
+                </Badge>
+              )}
           </div>
-          {!winners?.is_finalized && (
+          {settings && statusOf(settings).state !== 'in_progress' && (
+            <div className="mt-4">
+              <SeasonStatusBadge status={statusOf(settings)} season={season} withDetail />
+              <a href={`/season-recap/${season}`} className="inline-block mt-2 text-sm font-semibold underline text-pigskin-700">
+                See the {season} season recap
+              </a>
+            </div>
+          )}
+          {!winners?.is_finalized && (!settings || statusOf(settings).state === 'in_progress') && (
             <div className="mt-4 flex items-center gap-2 text-orange-700 bg-orange-50 border border-orange-200 rounded-md p-3">
               <span className="text-lg">⚠️</span>
               <span className="text-sm font-medium">

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useLastWeek } from '@/hooks/useLastWeek'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,7 +43,6 @@ interface GameRow {
   updated_at: string | null
 }
 
-const WEEKS = Array.from({ length: 14 }, (_, i) => i + 1)
 
 function timeAgo(iso: string | null): string {
   if (!iso) return 'never'
@@ -60,6 +60,8 @@ function fmtKick(iso: string | null): string {
 }
 
 export default function LiveDashboard({ season, initialWeek }: LiveDashboardProps) {
+  const lastWeek = useLastWeek(season)
+  const WEEKS = Array.from({ length: lastWeek }, (_, i) => i + 1)
   const [week, setWeek] = useState(initialWeek || 1)
   const [games, setGames] = useState<GameRow[]>([])
   const [loading, setLoading] = useState(false)
