@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import SeasonCloseout from '@/components/SeasonCloseout'
+import { useLastWeek } from '@/hooks/useLastWeek'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -128,7 +130,6 @@ interface ReviewData {
   customMessage: string
 }
 
-const WEEKS = Array.from({ length: 14 }, (_, i) => i + 1)
 
 /**
  * wr_all_picks returns one row per pick, so a full league blows straight past
@@ -152,6 +153,10 @@ async function fetchAllPicksPaged(week: number, season: number): Promise<any[]> 
 
 export default function WeekReview({ season, initialWeek, seasonReady = true }: WeekReviewProps) {
   const [week, setWeek] = useState(initialWeek || 1)
+  // The season's last week, set in the closeout card. The week list stops there,
+  // and on that week the year-end steps are part of this review.
+  const lastWeek = useLastWeek(season)
+  const WEEKS = Array.from({ length: Math.max(lastWeek, week) }, (_, i) => i + 1)
 
   /**
    * Land on the week that actually needs reviewing.
@@ -1206,6 +1211,11 @@ export default function WeekReview({ season, initialWeek, seasonReady = true }: 
           </div>
         </CardContent>
       </Card>
+
+      {/* Year-end steps, on the season's last week only */}
+      {week === lastWeek && (
+        <SeasonCloseout season={season} inWeekReview refreshKey={`${week}:${data?.leaderboardComplete}`} />
+      )}
 
       {/* Reconciliation workbook */}
       <Card>

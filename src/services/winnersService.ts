@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { SeasonWinners, POINT_PLACES, getPayoutStructure } from '@/types/winners'
+import { getLastWeek } from '@/services/seasonService'
 
 /**
  * Point places that actually pay in a given season (10 before 2026, 15 from
@@ -319,8 +320,10 @@ export class WinnersService {
 
     // Get weekly winners by fetching top players for each week of the season
     // This handles ties properly by finding max points and including all players with that score
+    // As many weeks as the season plays, from Admin > Season & Winners.
+    const lastWeek = await getLastWeek(season)
     const weeklyWinnersPromises = []
-    for (let week = 1; week <= structure.weeks; week++) {
+    for (let week = 1; week <= lastWeek; week++) {
       weeklyWinnersPromises.push(
         supabase
           .from('weekly_leaderboard')
@@ -439,7 +442,7 @@ export class WinnersService {
     return {
       winners: liveWinners,
       userMap: allUserMap,
-      payoutStructure: structure
+      payoutStructure: { ...structure, weeks: lastWeek }
     }
   }
 

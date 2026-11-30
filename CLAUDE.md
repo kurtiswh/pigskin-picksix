@@ -145,6 +145,31 @@ Anything that turns an email address into an account must call
 `users.leaguesafe_email` alone is what split 23 players into a paid account and a playing
 account in 2026.
 
+### Closing Out a Season
+
+The year-end steps are the last steps of the last week: Week Review shows a "Close out the
+season" card when the week on screen is the season's last week, and the same card is on
+Admin > Season & Winners. Database side: migrations 266 (closeout, recap snapshot) and 267
+(recap email).
+
+- **The last week is a setting, not a constant.** `season_settings.last_week`, changed in the
+  closeout card and read through `getLastWeek(season)` / `useLastWeek(season)` in the client and
+  `season_last_week(season)` in SQL. `REGULAR_SEASON_WEEKS` in `src/lib/league.ts` is only the
+  fallback for a season nobody has configured.
+- **A season has three states**, each set by one button: in progress, then **final, pending
+  payout** (`finalize_season`: stores the winners in `season_winners` and starts the appeal
+  period), then **paid out** (`mark_season_paid_out`: official). `reopen_season` undoes "final"
+  until the season is paid out.
+- **`season_results(season)` is the one place prizes are worked out**, by the tiebreaks on the
+  Rules page, with a note for every tie that touched a prize. The closeout card, the stored
+  winners and the recap all come from it. One exception: until a season is final, the public
+  Winners tab still works its winners out in the client (`winnersService`), so a tiebreak
+  changed in one has to be changed in the other.
+- **The recap is a snapshot.** `build_season_recap` writes one row per paid player
+  (`season_recap_players`) and the league results (`season_recaps`) from the leaderboard views.
+  The page (`/season-recap`) and the email both read the snapshot, so they cannot disagree.
+  Players see it only once it is published. No dollar amounts appear in either.
+
 ### Testing
 - No formal test framework currently configured
 - Test manually with development server

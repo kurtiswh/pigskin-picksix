@@ -10,6 +10,8 @@ import { getPayoutStructure } from '@/types/winners'
 
 interface BracketWinnersAdminProps {
   season: number
+  /** Called after a successful save, so a screen that embeds this can refresh. */
+  onSaved?: () => void
 }
 
 interface Player {
@@ -162,7 +164,7 @@ function PlayerPicker({ label, players, value, taken, disabled, onChange }: Play
   )
 }
 
-export default function BracketWinnersAdmin({ season }: BracketWinnersAdminProps) {
+export default function BracketWinnersAdmin({ season, onSaved }: BracketWinnersAdminProps) {
   const payouts = getPayoutStructure(season)
   const [players, setPlayers] = useState<Player[]>([])
   const [bracketWinner, setBracketWinner] = useState('')
@@ -239,6 +241,7 @@ export default function BracketWinnersAdmin({ season }: BracketWinnersAdminProps
 
       setMessage('Bracket winners saved. They now show on the Winners tab.')
       setTimeout(() => setMessage(''), 5000)
+      onSaved?.()
     } catch (err: any) {
       console.error('[BracketWinnersAdmin] Failed to save:', err)
       setError(`Not saved: ${err?.message || 'unknown error'}`)

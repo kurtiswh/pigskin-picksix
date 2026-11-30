@@ -22,8 +22,13 @@ export const BEST_FINISH_START_WEEK = REGULAR_SEASON_WEEKS - 3
  * Admin > Best Finish Config. Without this, a new week came in unflagged and
  * dropped out of the Best Finish leaderboard until someone noticed.
  */
-export function isDefaultBestFinishWeek(season: number, week: number): boolean {
-  return season === RULES_SEASON && week >= BEST_FINISH_START_WEEK && week <= REGULAR_SEASON_WEEKS
+export function isDefaultBestFinishWeek(
+  season: number,
+  week: number,
+  /** The season's last week as set in admin; the rules constant when not given. */
+  lastWeek: number = REGULAR_SEASON_WEEKS
+): boolean {
+  return season === RULES_SEASON && week >= lastWeek - 3 && week <= lastWeek
 }
 
 /**

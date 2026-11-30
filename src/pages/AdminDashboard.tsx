@@ -4,6 +4,8 @@ import { useCurrentSeason } from '@/hooks/useCurrentSeason'
 import { Navigate, Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { isDefaultBestFinishWeek } from '@/lib/league'
+import { getLastWeek } from '@/services/seasonService'
+import SeasonCloseout from '@/components/SeasonCloseout'
 import { centralParts, saturdayDeadlineFor } from '@/lib/centralTime'
 import { getWeekDataDirect, unsaveGamesDirect } from '@/lib/supabase-direct'
 import { WeekSettings } from '@/types'
@@ -77,8 +79,12 @@ export default function AdminDashboard() {
       // Once the active week's deadline has passed, the week to set up is the next one.
       // (The setup dropdown used to start on a calendar estimate that ran a week ahead,
       // while this page silently held the active week, so the two disagreed.)
+      // ...unless the active week is the season's last. There is no next week to set
+      // up then; this used to roll on to a Week 14 that 2026 does not have.
       let setupWeek = activeWeek
-      if (activeWeek < 15) {
+      const lastWeek = await getLastWeek(currentSeason)
+      if (stale) return
+      if (activeWeek < lastWeek) {
         const { data } = await supabase
           .from('week_settings')
           .select('deadline')
@@ -523,7 +529,7 @@ export default function AdminDashboard() {
           games_selected: false,
           picks_open: false,
           games_locked: false,
-          best_finish_eligible: isDefaultBestFinishWeek(currentSeason, currentWeek)
+          best_finish_eligible: isDefaultBestFinishWeek(currentSeason, currentWeek, await getLastWeek(currentSeason))
         }
 
         const settingsResponse = await fetch(`${supabaseUrl}/rest/v1/week_settings`, {
@@ -1016,6 +1022,7 @@ export default function AdminDashboard() {
         {activeTab === 'winners' && (
           <div className="space-y-6">
             <h2 className="text-2xl font-bold text-pigskin-900">Season &amp; Winners</h2>
+            <SeasonCloseout season={currentSeason} />
             <BestFinishConfig season={currentSeason} />
             <SeasonWinnersAdmin season={currentSeason} />
             <BracketWinnersAdmin season={currentSeason} />

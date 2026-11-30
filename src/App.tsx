@@ -17,6 +17,7 @@ import BlogEditorPage from './pages/BlogEditorPage'
 import GamesPage from './pages/GamesPage'
 import RulesPage from './pages/RulesPage'
 import UnsubscribePage from './pages/UnsubscribePage'
+import SeasonRecapPage from './pages/SeasonRecapPage'
 import UpdateBanner from './components/UpdateBanner'
 
 function App() {
@@ -38,6 +39,8 @@ function App() {
             <Route path="/leaderboard" element={<LeaderboardPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/rules" element={<RulesPage />} />
+            <Route path="/season-recap" element={<SeasonRecapPage />} />
+            <Route path="/season-recap/:season" element={<SeasonRecapPage />} />
             <Route path="/unsubscribe" element={<UnsubscribePage />} />
             <Route path="/records" element={<HistoryPage initialTab="records" />} />
             <Route path="/games" element={<GamesPage />} />
