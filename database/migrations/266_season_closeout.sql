@@ -504,17 +504,24 @@ BEGIN
     GROUP BY user_id, team;
   CREATE INDEX ON _sr_team (user_id);
 
-  -- Where each player stood in the season standings after every week.
+  -- Where each player stood in the season standings after every week. Ordered
+  -- the way season_leaderboard orders (points, then wins, then name), so the
+  -- last point on the line is the player's final rank and not a tied one.
   CREATE TEMP TABLE _sr_cum ON COMMIT DROP AS
     WITH weeks AS (SELECT DISTINCT week FROM _sr_week),
-    grid AS (SELECT s.user_id, weeks.week FROM _sr_season s CROSS JOIN weeks),
+    grid AS (SELECT s.user_id, s.display_name, weeks.week FROM _sr_season s CROSS JOIN weeks),
     filled AS (
-      SELECT g.user_id, g.week, COALESCE(w.total_points, 0) AS pts
+      SELECT g.user_id, g.display_name, g.week,
+             COALESCE(w.total_points, 0) AS pts, COALESCE(w.wins, 0) AS wins
       FROM grid g LEFT JOIN _sr_week w ON w.user_id = g.user_id AND w.week = g.week
     ), cum AS (
-      SELECT user_id, week, sum(pts) OVER (PARTITION BY user_id ORDER BY week) AS cum_pts FROM filled
+      SELECT user_id, display_name, week,
+             sum(pts)  OVER (PARTITION BY user_id ORDER BY week) AS cum_pts,
+             sum(wins) OVER (PARTITION BY user_id ORDER BY week) AS cum_wins
+      FROM filled
     )
-    SELECT user_id, week, cum_pts, rank() OVER (PARTITION BY week ORDER BY cum_pts DESC) AS rank_after
+    SELECT user_id, week, cum_pts,
+           rank() OVER (PARTITION BY week ORDER BY cum_pts DESC, cum_wins DESC, display_name) AS rank_after
     FROM cum;
   CREATE INDEX ON _sr_cum (user_id, week);
 
@@ -958,10 +965,12 @@ BEGIN
   SELECT * INTO v_rec FROM public.season_recaps WHERE season = p_season;
   SELECT * INTO v_set FROM public.season_settings WHERE season = p_season;
 
+  -- An appeal deadline kept from an earlier "final" means nothing once the
+  -- results are open again.
   v_status := jsonb_build_object(
     'state', public.season_state(p_season),
     'finalized_at', v_set.finalized_at,
-    'appeals_close_on', v_set.appeals_close_on,
+    'appeals_close_on', CASE WHEN v_set.finalized_at IS NOT NULL THEN v_set.appeals_close_on END,
     'paid_out_at', v_set.paid_out_at);
 
   IF v_rec.built_at IS NULL OR (v_rec.published_at IS NULL AND NOT v_admin) THEN
