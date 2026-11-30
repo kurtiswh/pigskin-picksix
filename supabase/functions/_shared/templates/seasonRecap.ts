@@ -371,16 +371,14 @@ const sectionTitle = (text: string) =>
   `<div style="font-weight:800;color:${EMAIL.brown};font-size:15px;margin:22px 0 6px;padding-bottom:5px;border-bottom:2px solid ${EMAIL.gold}">${text}</div>`
 
 /**
- * How many places the email lists. The email is the summary: the champion, the
- * top few and the awards. The rest of the paid places, every weekly winner and
- * the season in numbers are on the page, one click away.
+ * The email is the summary: the champion, every paid place and the awards.
+ * The weekly winners and the season in numbers are on the page, one click away.
  */
-const EMAIL_TOP_PLACES = 5
-
 function leagueSection(league: SeasonLeague, recapUrl: string, myId?: string): string {
   const r = league.results
   const champ = r.points[0]
-  const top = r.points.slice(0, EMAIL_TOP_PLACES)
+  // Every place that pays (15 from 2026 on), as season_results() returns them.
+  const top = r.points
 
   const champion = champ
     ? `<div style="background:${EMAIL.brown};border-radius:10px;padding:16px 18px;text-align:center;margin:8px 0 4px">
