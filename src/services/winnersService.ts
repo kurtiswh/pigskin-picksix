@@ -32,15 +32,10 @@ export class WinnersService {
       .from('season_winners')
       .select('*')
       .eq('season', season)
-      .single()
+      .maybeSingle()
 
-    if (error) {
-      if (error.code === 'PGRST116') {
-        // No row exists yet
-        return null
-      }
-      throw error
-    }
+    // No row yet is the normal state of a season in progress, not an error.
+    if (error) throw error
 
     return data
   }
@@ -352,7 +347,7 @@ export class WinnersService {
       .from('season_winners')
       .select('bracket_winner_user_id, bracket_second_user_id, total_pot, weekly_payout, is_finalized')
       .eq('season', season)
-      .single()
+      .maybeSingle()
 
     if (seasonWinnersError) {
       console.log('⚠️ [getLiveWinners] Error fetching season_winners:', seasonWinnersError)
