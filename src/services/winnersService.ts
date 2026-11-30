@@ -23,6 +23,47 @@ function pointWinnerColumns(
   return update
 }
 
+interface LockStanding {
+  user_id: string
+  display_name: string
+  lock_points: number
+  lock_wins: number
+  lock_pushes: number
+  total_points: number
+}
+
+/**
+ * Season Lock standings, best first. A Lock win is 1 unit and a push is half.
+ *
+ * Equal Lock records are ordered by season points, which is the tiebreak the
+ * Rules page publishes. Before this the order among equal records was whatever
+ * order the rows happened to come back in, so with two players level for second
+ * the runner-up prize could show either of them.
+ */
+async function loadLockStandings(season: number): Promise<LockStanding[]> {
+  const { data, error } = await supabase
+    .from('season_leaderboard')
+    .select('user_id, display_name, lock_wins, lock_pushes, total_points')
+    .eq('season', season)
+    .order('lock_wins', { ascending: false })
+    .order('total_points', { ascending: false })
+    // Deep enough that a player with fewer wins but several pushes is not cut off.
+    .limit(100)
+
+  if (error) throw error
+
+  return (data || [])
+    .map(user => ({
+      user_id: user.user_id,
+      display_name: user.display_name,
+      lock_wins: user.lock_wins || 0,
+      lock_pushes: user.lock_pushes || 0,
+      lock_points: (user.lock_wins || 0) + (user.lock_pushes || 0) * 0.5,
+      total_points: user.total_points || 0,
+    }))
+    .sort((a, b) => b.lock_points - a.lock_points || b.total_points - a.total_points)
+}
+
 export class WinnersService {
   /**
    * Get season winners for a given season
@@ -84,25 +125,8 @@ export class WinnersService {
 
     if (seasonError) throw seasonError
 
-    // Get lock leaderboard from season_leaderboard (aggregated data)
-    // Calculate lock points: win = 1 point, push = 0.5 points
-    const { data: lockData, error: lockError } = await supabase
-      .from('season_leaderboard')
-      .select('user_id, lock_wins, lock_pushes')
-      .eq('season', season)
-      .order('lock_wins', { ascending: false })
-      .limit(20)
-
-    if (lockError) throw lockError
-
-    // Calculate lock points for each user (win = 1, push = 0.5)
-    const lockLeaderboard = lockData?.map(user => ({
-      user_id: user.user_id,
-      lock_points: (user.lock_wins || 0) + (user.lock_pushes || 0) * 0.5
-    })) || []
-
-    // Sort by lock points descending
-    lockLeaderboard.sort((a, b) => b.lock_points - a.lock_points)
+    // Lock standings, ties already ordered by season points
+    const lockLeaderboard = await loadLockStandings(season)
 
     // Find highest points and who has them
     const highestPoints = lockLeaderboard[0]?.lock_points
@@ -260,26 +284,12 @@ export class WinnersService {
       .order('season_rank', { ascending: true })
       .limit(paidPointPlaces(season).length)
 
-    // Get lock winners from season_leaderboard (aggregated data)
-    // Calculate lock points: win = 1 point, push = 0.5 points
-    const { data: lockData } = await supabase
-      .from('season_leaderboard')
-      .select('user_id, display_name, lock_wins, lock_pushes')
-      .eq('season', season)
-      .order('lock_wins', { ascending: false })
-      .limit(20)
-
-    // Calculate lock points for each user (win = 1, push = 0.5)
-    const lockLeaderboard = lockData?.map(user => ({
-      user_id: user.user_id,
-      display_name: user.display_name,
-      lock_points: (user.lock_wins || 0) + (user.lock_pushes || 0) * 0.5,
-      lock_wins: user.lock_wins || 0,
-      lock_pushes: user.lock_pushes || 0
-    })) || []
-
-    // Sort by lock points descending
-    lockLeaderboard.sort((a, b) => b.lock_points - a.lock_points)
+    // Lock standings, ties already ordered by season points. This view of the
+    // winners has always shown what it could when a read failed, so keep that.
+    const lockLeaderboard = await loadLockStandings(season).catch(err => {
+      console.warn('[getLiveWinners] Lock standings unavailable:', err)
+      return [] as LockStanding[]
+    })
 
     console.log('🔒 Lock Leaderboard Top 10:', lockLeaderboard.slice(0, 10))
 
