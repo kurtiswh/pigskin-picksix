@@ -424,7 +424,7 @@ $function$;
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.build_season_recap(p_season integer)
 RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' SET statement_timeout TO '60s'
 AS $function$
 DECLARE
   v_last      integer := public.season_last_week(p_season);
@@ -447,6 +447,7 @@ BEGIN
            rank() OVER (ORDER BY (s.lock_wins + s.lock_pushes * 0.5) DESC, s.total_points DESC) AS lock_rank
     FROM public.season_leaderboard s
     WHERE s.season = p_season;
+  CREATE INDEX ON _sr_season (user_id);
 
   CREATE TEMP TABLE _sr_week ON COMMIT DROP AS
     SELECT DISTINCT ON (w.user_id, w.week)
@@ -456,11 +457,13 @@ BEGIN
     WHERE w.season = p_season AND w.week <= v_last
       AND w.user_id IN (SELECT user_id FROM _sr_season)
     ORDER BY w.user_id, w.week, w.total_points DESC;
+  CREATE INDEX ON _sr_week (user_id, week);
 
   CREATE TEMP TABLE _sr_bf ON COMMIT DROP AS
     SELECT b.user_id, b.rank, b.total_points, b.record, b.lock_record
     FROM public.best_finish_leaderboard b
     WHERE b.season = p_season;
+  CREATE INDEX ON _sr_bf (user_id);
 
   CREATE TEMP TABLE _sr_picks ON COMMIT DROP AS
     SELECT p.user_id, p.week, p.selected_team AS team, p.is_lock,
@@ -499,6 +502,7 @@ BEGIN
            sum(points) AS points
     FROM _sr_picks
     GROUP BY user_id, team;
+  CREATE INDEX ON _sr_team (user_id);
 
   -- Where each player stood in the season standings after every week.
   CREATE TEMP TABLE _sr_cum ON COMMIT DROP AS
@@ -512,6 +516,10 @@ BEGIN
     )
     SELECT user_id, week, cum_pts, rank() OVER (PARTITION BY week ORDER BY cum_pts DESC) AS rank_after
     FROM cum;
+  CREATE INDEX ON _sr_cum (user_id, week);
+
+  -- Without statistics the planner scans these tables once per player.
+  ANALYZE _sr_season; ANALYZE _sr_week; ANALYZE _sr_bf; ANALYZE _sr_team; ANALYZE _sr_cum;
 
   SELECT count(*), round(avg(total_points)) INTO v_entrants, v_avg FROM _sr_season;
 
@@ -712,7 +720,7 @@ $function$;
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.finalize_season(p_season integer, p_appeals_close_on date DEFAULT NULL)
 RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' SET statement_timeout TO '60s'
 AS $function$
 DECLARE
   v_last     integer := public.season_last_week(p_season);
@@ -751,7 +759,13 @@ BEGIN
     RAISE EXCEPTION 'The appeal deadline cannot be in the past.';
   END IF;
 
-  r := public.season_results(p_season);
+  -- Work the results out once, by building the recap, and store the winners
+  -- from that same answer so the recap and the Winners tab cannot differ.
+  PERFORM public.build_season_recap(p_season);
+  SELECT rc.league->'results' INTO r FROM public.season_recaps rc WHERE rc.season = p_season;
+  IF r IS NULL THEN
+    RAISE EXCEPTION 'Could not work out the % results.', p_season;
+  END IF;
 
   -- Store the winners. From here the Winners tab reads this row, so a later
   -- correction to a pick cannot quietly change who won.
@@ -793,10 +807,7 @@ BEGIN
     SET finalized_at = now(), finalized_by = v_me,
         appeals_close_on = EXCLUDED.appeals_close_on, updated_at = now();
 
-  -- Rebuild the recap so it carries exactly the numbers that were just stored.
-  PERFORM public.build_season_recap(p_season);
-
-  RETURN public.season_closeout(p_season);
+  RETURN jsonb_build_object('state', public.season_state(p_season));
 END;
 $function$;
 
@@ -839,7 +850,7 @@ BEGIN
   -- A recap of results that are open again should not stay up.
   UPDATE public.season_recaps SET published_at = NULL, updated_at = now() WHERE season = p_season;
 
-  RETURN public.season_closeout(p_season);
+  RETURN jsonb_build_object('state', public.season_state(p_season));
 END;
 $function$;
 
@@ -859,7 +870,7 @@ BEGIN
   SET appeals_close_on = p_appeals_close_on, updated_at = now()
   WHERE season = p_season;
 
-  RETURN public.season_closeout(p_season);
+  RETURN jsonb_build_object('state', public.season_state(p_season));
 END;
 $function$;
 
@@ -883,7 +894,7 @@ BEGIN
       updated_at = now()
   WHERE season = p_season;
 
-  RETURN public.season_closeout(p_season);
+  RETURN jsonb_build_object('state', public.season_state(p_season));
 END;
 $function$;
 
@@ -926,7 +937,7 @@ BEGIN
       updated_at = now()
   WHERE season = p_season;
 
-  RETURN public.season_closeout(p_season);
+  RETURN jsonb_build_object('state', public.season_state(p_season));
 END;
 $function$;
 
