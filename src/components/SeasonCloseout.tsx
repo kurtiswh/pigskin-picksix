@@ -57,6 +57,9 @@ function Step({ n, state, title, children }: {
   )
 }
 
+/** The appeal period the league gives after results go final. An admin can change the date. */
+const APPEAL_DAYS = 14
+
 /** Today in league time plus `days`, as YYYY-MM-DD. */
 function centralDay(days = 0): string {
   const now = new Date(Date.now() + days * 86_400_000)
@@ -72,7 +75,7 @@ export default function SeasonCloseout({ season, inWeekReview = false, refreshKe
   const [notice, setNotice] = useState('')
 
   const [lastWeekDraft, setLastWeekDraft] = useState<number | null>(null)
-  const [appealsDay, setAppealsDay] = useState(centralDay(7))
+  const [appealsDay, setAppealsDay] = useState(centralDay(APPEAL_DAYS))
   const [showBracket, setShowBracket] = useState(false)
   const [showResults, setShowResults] = useState(false)
   const [note, setNote] = useState('')

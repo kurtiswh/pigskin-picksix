@@ -370,10 +370,17 @@ function personalSection(me: PlayerRecap | null, season: number, name: string): 
 const sectionTitle = (text: string) =>
   `<div style="font-weight:800;color:${EMAIL.brown};font-size:15px;margin:22px 0 6px;padding-bottom:5px;border-bottom:2px solid ${EMAIL.gold}">${text}</div>`
 
-function leagueSection(league: SeasonLeague, myId?: string): string {
+/**
+ * How many places the email lists. The email is the summary: the champion, the
+ * top few and the awards. The rest of the paid places, every weekly winner and
+ * the season in numbers are on the page, one click away.
+ */
+const EMAIL_TOP_PLACES = 5
+
+function leagueSection(league: SeasonLeague, recapUrl: string, myId?: string): string {
   const r = league.results
-  const s = league.stats
   const champ = r.points[0]
+  const top = r.points.slice(0, EMAIL_TOP_PLACES)
 
   const champion = champ
     ? `<div style="background:${EMAIL.brown};border-radius:10px;padding:16px 18px;text-align:center;margin:8px 0 4px">
@@ -383,9 +390,9 @@ function leagueSection(league: SeasonLeague, myId?: string): string {
       </div>`
     : ''
 
-  const standings = r.points.length > 0
+  const standings = top.length > 0
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">` +
-      r.points.map(p => {
+      top.map(p => {
         const mine = myId && p.user_id === myId
         return `<tr style="${mine ? 'background:#FBF3DC;' : ''}">` +
           `<td style="${cell}width:44px;color:${EMAIL.muted}">${ordinal(p.place)}</td>` +
@@ -409,38 +416,22 @@ function leagueSection(league: SeasonLeague, myId?: string): string {
   if (r.bracket.winner) awards.push(['Bracket champion', esc(r.bracket.winner.display_name)])
   if (r.bracket.second) awards.push(['Bracket runner-up', esc(r.bracket.second.display_name)])
 
-  const weekly = r.weekly.filter(w => w.winners.length > 0)
-  const weeklyTable = weekly.length > 0
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">` +
-      weekly.map(w =>
-        `<tr><td style="${cell}width:64px;color:${EMAIL.muted}">Week ${w.week}</td>` +
-        `<td style="${cell}color:${EMAIL.ink};font-weight:600">${w.winners.map(x => esc(x.display_name)).join(', ')}</td>` +
-        `<td align="right" style="${cell}color:${EMAIL.muted};white-space:nowrap">${num(w.winners[0].points)} pts</td></tr>`).join('') +
-      `</table>`
-    : ''
-
-  const facts: string[] = []
-  if (s.entrants && s.total_picks) {
-    facts.push(`${num(s.entrants)} players made ${num(s.total_picks)} picks and hit ${s.win_pct ?? 0}% against the spread.`)
-  }
-  if (s.lock_win_pct != null) facts.push(`Locks came in at ${s.lock_win_pct}%.`)
-  if (s.perfect_weeks) facts.push(`There were ${num(s.perfect_weeks)} perfect weeks.`)
-  if (s.high_week) {
-    facts.push(`The high score of the year was ${esc(s.high_week.display_name)}'s ${num(s.high_week.points)} in Week ${s.high_week.week}.`)
-  }
-  if (s.most_picked_team) {
-    facts.push(`The league's favorite team was ${esc(s.most_picked_team.team)}: ${num(s.most_picked_team.picks)} picks, ${num(s.most_picked_team.wins)}-${num(s.most_picked_team.losses)}${s.most_picked_team.pushes ? `-${num(s.most_picked_team.pushes)}` : ''}.`)
-  }
+  // What the email leaves for the page, said plainly so nobody thinks it was forgotten.
+  const more: string[] = []
+  if (r.points.length > top.length) more.push(`places ${top.length + 1} to ${r.points.length}`)
+  const weeksWon = r.weekly.filter(w => w.winners.length > 0).length
+  if (weeksWon > 0) more.push(`all ${weeksWon} weekly winners`)
+  more.push('the season in numbers')
+  const moreList = more.length > 1 ? `${more.slice(0, -1).join(', ')} and ${more[more.length - 1]}` : more[0]
+  const pointer = `<p style="font-size:14px;color:${EMAIL.muted};line-height:1.55;margin:14px 0 0">` +
+    `${moreList.charAt(0).toUpperCase()}${moreList.slice(1)} are in ` +
+    `<a href="${recapUrl}" style="color:${EMAIL.brown};font-weight:700">the full recap</a>.</p>`
 
   return sectionTitle('How the league finished') +
     champion +
-    (standings ? sectionTitle(`Final standings, top ${r.points.length}`) + standings : '') +
+    (standings ? sectionTitle(`Final standings, top ${top.length}`) + standings : '') +
     (awards.length > 0 ? sectionTitle('Awards') + statRows(awards) : '') +
-    (weeklyTable ? sectionTitle('Weekly winners') + weeklyTable : '') +
-    (facts.length > 0
-      ? sectionTitle('The season in numbers') +
-        `<p style="font-size:14px;color:${EMAIL.ink};line-height:1.6;margin:8px 0 0">${facts.join(' ')}</p>`
-      : '')
+    pointer
 }
 
 /** Plain text from the commissioner, kept as text. Blank lines become paragraphs. */
@@ -469,7 +460,7 @@ export function buildSeasonRecapEmail(
 
   const bodyHtml =
     personalSection(me, d.season, name) +
-    leagueSection(d.league, myUserId) +
+    leagueSection(d.league, recapUrl, myUserId) +
     noteHtml(d.note) +
     statusPanel +
     emailButton(`See your full ${d.season} recap →`, recapUrl)
